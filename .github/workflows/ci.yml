@@ -71,6 +71,7 @@ jobs:
             if ($ps51Text -notmatch 'ScriptRequiresUnmatchedPSVersion|#requires') {
               throw "Unexpected Windows PowerShell 5.1 error: $ps51Text"
             }
+            $global:LASTEXITCODE = 0
           }
           Write-Output "PASS: PowerShell AST & PS 5.1 guard ($($scripts.Count) scripts)."
 
