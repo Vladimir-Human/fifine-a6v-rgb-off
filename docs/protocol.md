@@ -1,6 +1,6 @@
 # FIFINE AmpliGame A6V (3S `0x8056` Ver `0x06`) — USB HID Protocol Notes
 
-Clean-room technical specification of the volatile RGB control registers used by `fifine-a6v-rgb.ps1`.
+Unofficial, independently documented protocol observations for the volatile RGB control registers used by `fifine-a6v-rgb.ps1` on one tested unit.
 
 ## 1. Target Hardware Fingerprint
 
@@ -16,7 +16,7 @@ Observed on the 3-interface Solid State System (3S) revision of the FIFINE Ampli
   - `0x7FF3` (ChipID low byte)  = `0x56` → `ChipID = 0x8056`
   - `0x7FF4` (VersionId)        = `0x06`
 
-> **Revision split:** Some A6V units use a 4-interface MV-Silicon chipset (`IF0–IF3`, `FU5`). Those units do **not** use the 3S register protocol below; see [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control).
+> **Revision split:** Other observed A6V units expose 4 USB interfaces (`IF0–IF3`, Feature Unit `FU5`; chipset unconfirmed). Those units do **not** use the 3S `IF2` register protocol below; see [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control).
 
 ## 2. 5-Byte HID Register Framing
 

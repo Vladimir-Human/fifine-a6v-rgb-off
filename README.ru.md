@@ -14,7 +14,7 @@
 pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode Status
 ```
 
-Переходите к `-Mode Off`, только если `Status` подтвердил `ChipId = 0x8056` и `VersionId = 0x06`. Если скрипт отказал, остановитесь и не обходите проверку.
+Переходите к `-Mode Off`, только если `Status` подтвердил `ChipId = 0x8056`, `VersionId = 0x06` и известную политику (если `ConfiguredRgbPolicy` равен `Unknown` или скрипт отказал, остановитесь и не обходите проверку).
 
 > **Скачали ZIP-архивом?** Если Windows заблокирует распакованные `.ps1` из-за политики `RemoteSigned`, сначала сверьте релиз/хеши и снимите блокировку только с нужных файлов: `Unblock-File .\fifine-a6v-rgb.ps1` (и `.\a6v-rgb-autostart.ps1`, если планируете его использовать). Права администратора не нужны.
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode Off -ContainerId <ваш-guid>
 | Ревизия A6V | USB-интерфейсы | HID-интерфейс | Инструмент |
 | --- | --- | --- | --- |
 | **Solid State System (3S)** (`ChipID 0x8056`, `Ver 0x06`, `FU32`) | 3 интерфейса (`IF0–IF2`) | `MI_02` (пакеты 5/5/0 байт) | **Этот репозиторий** |
-| **MV-Silicon** (`FU5`) | 4 интерфейса (`IF0–IF3`) | `MI_03` | [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control) (другой интерфейс; решение для macOS через снятие mute) |
+| **Другая 4-интерфейсная ревизия** (`FU5`, чипсет не подтверждён) | 4 интерфейса (`IF0–IF3`) | `MI_03` | [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control) (другой интерфейс; решение для macOS через снятие mute) |
 
 Перед любой записью данных скрипт проверяет `VID=0x3142`, `PID=0xA601`, `MI_02`, `HIDP_CAPS = 5/5/0`, `ChipID == 0x8056`, `VersionId == 0x06` и ожидаемую пару `(0x0200, 0x0410)`.
 

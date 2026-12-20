@@ -29,7 +29,7 @@
 
     PRIVACY NOTICE:
       A dark microphone mesh does NOT mean the microphone is muted. This tool never starts, stops,
-      or unmutes audio capture, and leaves the hardware capacitive tap-to-mute button fully functional.
+      mutes, or unmutes audio capture. Use your OS or recording app mute control for privacy.
 
     COMPATIBILITY:
       Supports ONLY the 3-interface Solid State System (3S) revision:
@@ -675,7 +675,11 @@ function Get-DeviceContainerGuid([string]$InstanceId) {
     if ($prop.Count -ne 1 -or $null -eq $prop[0].Data) {
         throw "Cannot verify DEVPKEY_Device_ContainerId for $InstanceId."
     }
-    return [guid]$prop[0].Data
+    $g = [guid]$prop[0].Data
+    if ($g -eq [guid]::Empty) {
+        throw "Empty DEVPKEY_Device_ContainerId returned for $InstanceId."
+    }
+    return $g
 }
 
 function Resolve-TargetDevice([string]$ExplicitContainerId) {
@@ -690,12 +694,11 @@ function Resolve-TargetDevice([string]$ExplicitContainerId) {
     $pnpErr = $null
     $roots = @(Get-PnpDevice -InstanceId 'USB\VID_3142&PID_A601\*' -PresentOnly -ErrorAction SilentlyContinue -ErrorVariable pnpErr |
         Where-Object { $_.InstanceId -match '^USB\\VID_3142&PID_A601\\[^\\]+$' })
-
+    $unexpected = @($pnpErr | Where-Object { $_.FullyQualifiedErrorId -notmatch 'NoMatch|NotFound' })
+    if ($unexpected.Count -gt 0) {
+        throw "PnP USB enumeration failed: $($unexpected[0].Exception.Message)"
+    }
     if ($roots.Count -eq 0) {
-        $unexpected = @($pnpErr | Where-Object { $_.FullyQualifiedErrorId -notmatch 'NoMatch|NotFound' })
-        if ($unexpected.Count -gt 0) {
-            throw "PnP USB enumeration failed: $($unexpected[0].Exception.Message)"
-        }
         throw 'No present FIFINE AmpliGame A6V (USB\VID_3142&PID_A601) device found.'
     }
 
@@ -728,7 +731,7 @@ function Resolve-TargetDevice([string]$ExplicitContainerId) {
     $hidNodes = @(Get-PnpDevice -InstanceId 'HID\VID_3142&PID_A601&MI_02\*' -PresentOnly -ErrorAction SilentlyContinue -ErrorVariable hidErr |
         Where-Object { $_.InstanceId -match '^HID\\VID_3142&PID_A601&MI_02\\' })
     $unexpectedHid = @($hidErr | Where-Object { $_.FullyQualifiedErrorId -notmatch 'NoMatch|NotFound' })
-    if ($hidNodes.Count -eq 0 -and $unexpectedHid.Count -gt 0) {
+    if ($unexpectedHid.Count -gt 0) {
         throw "PnP HID enumeration failed: $($unexpectedHid[0].Exception.Message)"
     }
     $boundHid = @(foreach ($n in $hidNodes) {
@@ -736,7 +739,7 @@ function Resolve-TargetDevice([string]$ExplicitContainerId) {
     })
 
     if ($boundHid.Count -ne 1) {
-        throw "Expected exactly 1 present HID MI_02 interface for ContainerId $($selected.ContainerId); found $($boundHid.Count). If your A6V uses a 4-interface MV-Silicon revision (MI_03), see README.md."
+        throw "Expected exactly 1 present HID MI_02 interface for ContainerId $($selected.ContainerId); found $($boundHid.Count). If your A6V uses another 4-interface IF3/FU5 revision (MI_03), see README.md."
     }
 
     $hidPath = [FifineA6vPublicRgbV1.HidSetupBinder]::ResolveExactHidInterfacePath($boundHid[0])

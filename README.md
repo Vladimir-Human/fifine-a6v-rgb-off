@@ -14,7 +14,7 @@ Download the source archive (or clone this repo), extract it, open **PowerShell 
 pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode Status
 ```
 
-Continue to `-Mode Off` only if `Status` reports `ChipId = 0x8056` and `VersionId = 0x06`. If it rejects your microphone, stop and do not force another fingerprint.
+Continue to `-Mode Off` only if `Status` reports `ChipId = 0x8056`, `VersionId = 0x06`, and a recognized policy (stop if `ConfiguredRgbPolicy` is `Unknown` or if `Status` rejects your microphone — do not force another fingerprint).
 
 > **Downloaded as a ZIP?** If Windows marks the extracted scripts as blocked under `RemoteSigned`, verify the release/file hashes first and unblock only the named scripts: `Unblock-File .\fifine-a6v-rgb.ps1` (and `.\a6v-rgb-autostart.ps1` if you choose to inspect it). No Administrator rights are required.
 
@@ -51,7 +51,7 @@ FIFINE ships more than one internal chipset under the A6V model name (`VID_3142&
 | A6V Hardware Revision | USB Interfaces | HID Control Interface | Supported Tool |
 | --- | --- | --- | --- |
 | **Solid State System (3S)** (`ChipID 0x8056`, `Ver 0x06`, `FU32`) | 3 interfaces (`IF0–IF2`) | `MI_02` (5-byte Input / 5-byte Output / 0 Feature) | **This repository** |
-| **MV-Silicon** (`FU5`) | 4 interfaces (`IF0–IF3`) | `MI_03` | [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control) (different interface; macOS unmute workaround) |
+| **Other observed 4-interface variant** (`FU5`, chipset unconfirmed) | 4 interfaces (`IF0–IF3`) | `MI_03` | [teab0www/fifine-a6-led-control](https://github.com/teab0www/fifine-a6-led-control) (different interface; macOS unmute workaround) |
 
 `fifine-a6v-rgb.ps1` **fails closed** before any register-data write: it checks `VID=0x3142`, `PID=0xA601`, `MI_02`, `HIDP_CAPS = 5/5/0`, `ChipID == 0x8056`, `VersionId == 0x06`, and an expected `(0x0200, 0x0410)` initial pair.
 

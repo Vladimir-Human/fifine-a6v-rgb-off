@@ -144,13 +144,17 @@ jobs:
           $ast = [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path -LiteralPath '.\a6v-rgb-autostart.ps1'), [ref]$tokens, [ref]$errs)
           if ($errs.Count -gt 0) { throw 'Failed to parse a6v-rgb-autostart.ps1.' }
-          $fnAst = $ast.Find({
-            param($node)
-            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-            $node.Name -eq 'Write-HiddenVbsLauncher'
-          }, $true)
-          if ($null -eq $fnAst) { throw 'Write-HiddenVbsLauncher not found.' }
-          . ([scriptblock]::Create($fnAst.Extent.Text))
+          $fnNames = @('Get-InstallId', 'Test-VbsOwnedByInstall', 'Write-HiddenVbsLauncher', 'Test-WatcherCommandLine')
+          foreach ($fnName in $fnNames) {
+            $fnAst = $ast.Find({
+              param($node)
+              $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+              $node.Name -eq $fnName
+            }, $true)
+            if ($null -eq $fnAst) { throw "$fnName not found." }
+            . ([scriptblock]::Create($fnAst.Extent.Text))
+          }
+          $TaskMarker = 'FIFINE-A6V-RGB-WATCHER-V1'
 
           $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('a6v-vbs-ci-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
@@ -165,6 +169,8 @@ jobs:
               $PwshExe = $c.Pwsh
               $SelfScript = $c.Self
               $ValidatedContainerId = $c.Cid
+              $InstallId = Get-InstallId $c.Self
+              $InstallToken = "$TaskMarker;INSTALL=$InstallId"
               $VbsLauncher = Join-Path $tmpDir "$($c.Name).vbs"
               Write-HiddenVbsLauncher
 
@@ -173,11 +179,11 @@ jobs:
                 throw "Case '$($c.Name)': VBS launcher missing UTF-16 LE BOM."
               }
               $lines = @([System.IO.File]::ReadAllLines($VbsLauncher, [System.Text.Encoding]::Unicode))
-              if ($lines.Count -ne 2 -or $lines[0] -ne 'Set sh = CreateObject("WScript.Shell")') {
+              if ($lines.Count -ne 3 -or $lines[0] -cne "' $InstallToken" -or $lines[1] -ne 'Set sh = CreateObject("WScript.Shell")') {
                 throw "Case '$($c.Name)': unexpected VBS structure."
               }
-              if ($lines[1] -notmatch '^sh\.Run (.+), 0, False$') {
-                throw "Case '$($c.Name)': unexpected sh.Run line: $($lines[1])"
+              if ($lines[2] -notmatch '^sh\.Run (.+), 0, False$') {
+                throw "Case '$($c.Name)': unexpected sh.Run line: $($lines[2])"
               }
               $expr = $Matches[1]
               $outFile = Join-Path $tmpDir "$($c.Name)-out.txt"
@@ -201,9 +207,24 @@ jobs:
                 throw "Case '$($c.Name)': VBS quoting mismatch.`n  actual  : $actual`n  expected: $expected"
               }
             }
+            # Pre-existing unowned VBS file must be refused without overwriting.
+            $foreignVbs = Join-Path $tmpDir 'foreign.vbs'
+            [System.IO.File]::WriteAllText($foreignVbs, 'MsgBox "foreign"', [System.Text.Encoding]::Unicode)
+            $PwshExe = 'C:\Program Files\PowerShell\7\pwsh.exe'
+            $SelfScript = 'C:\Tools\fifine-a6v\a6v-rgb-autostart.ps1'
+            $InstallId = Get-InstallId $SelfScript
+            $InstallToken = "$TaskMarker;INSTALL=$InstallId"
+            $ValidatedContainerId = ''
+            $VbsLauncher = $foreignVbs
+            $refusedForeign = $false
+            try { Write-HiddenVbsLauncher } catch { $refusedForeign = ($_.Exception.Message -match 'missing ownership header') }
+            if (-not $refusedForeign) { throw 'Expected Write-HiddenVbsLauncher to refuse pre-existing unowned VBS.' }
+
             # Paired %VAR% segments must be refused because WshShell.Run and ExecAction expand them even inside quotes.
             $PwshExe = 'C:\Program Files\PowerShell\7\pwsh.exe'
             $SelfScript = 'C:\Tools\%USERNAME%\a6v-rgb-autostart.ps1'
+            $InstallId = Get-InstallId $SelfScript
+            $InstallToken = "$TaskMarker;INSTALL=$InstallId"
             $ValidatedContainerId = ''
             $VbsLauncher = Join-Path $tmpDir 'pct-var.vbs'
             $refused = $false
@@ -211,13 +232,6 @@ jobs:
             if (-not $refused) { throw 'Expected Write-HiddenVbsLauncher to refuse paired %VAR% path segment.' }
 
             # Verify strict watcher command-line matcher against decoys and sibling copies.
-            $matchFn = $ast.Find({
-              param($node)
-              $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-              $node.Name -eq 'Test-WatcherCommandLine'
-            }, $true)
-            if ($null -eq $matchFn) { throw 'Test-WatcherCommandLine not found.' }
-            . ([scriptblock]::Create($matchFn.Extent.Text))
             $own = 'C:\Tools\fifine-a6v\a6v-rgb-autostart.ps1'
             $pos = @(
               ('pwsh.exe -NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -Mode Run' -f $own),
@@ -298,7 +312,8 @@ jobs:
                 if ($target -match '^(?:https?:|mailto:|#)') { continue }
                 $resolved = if ([string]::IsNullOrEmpty($dir)) { $target } else { Join-Path $dir $target }
                 if (-not (Test-Path -LiteralPath $resolved)) {
-                  $findings.Add("${rel}: broken relative link '$target'")
+                  # Redact literal link target so malformed private path text cannot leak into CI logs.
+                  $findings.Add("${rel}: broken relative markdown link (target redacted)")
                 }
               }
             }

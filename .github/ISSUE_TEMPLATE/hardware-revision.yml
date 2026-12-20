@@ -15,7 +15,7 @@ body:
       options:
         - Windows — 3S 0x8056 (different VersionId)
         - Windows — 3S (different ChipID)
-        - Windows — 4-interface MV-Silicon (MI_03)
+        - Windows — Other 4-interface revision (IF3 / MI_03 / FU5)
         - Windows — Unknown / unsupported error
         - Linux — read-only enumeration note
         - macOS — read-only enumeration note

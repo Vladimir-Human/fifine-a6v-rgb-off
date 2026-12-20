@@ -9,8 +9,11 @@
 # START_MODULE_MAP
 # NativeEvents - Registers CM_Register_Notification (HID arrival) and PowerRegisterSuspendResumeNotification (sleep/wake).
 # Resolve-PwshExecutable - Prefers current $PSHOME or Program Files pwsh.exe (warns on WindowsApps fallback).
+# Get-InstallId - Computes deterministic installation identity hash from canonical script path.
+# Test-VbsOwnedByInstall - Verifies an existing launch-watcher-hidden.vbs belongs to this exact installation.
+# Test-TaskOwnedByInstall - Verifies Task Scheduler entry path, description marker, install ID, and action match this installation.
 # Invoke-ApplyRgbOff - Runs sibling fifine-a6v-rgb.ps1 -Mode Off invisibly with async pipe drain and bounded timeout.
-# Write-HiddenVbsLauncher - Generates UTF-16LE sibling launch-watcher-hidden.vbs (rejecting %VAR% path segments).
+# Write-HiddenVbsLauncher - Generates UTF-16LE sibling launch-watcher-hidden.vbs with ownership header (rejecting %VAR% path segments).
 # Test-WatcherCommandLine - Strict matcher verifying exact -File path and -Mode Run before stopping watchers.
 # Get-RunningWatchers - Finds active resident watcher instances owned by this exact script path.
 # END_MODULE_MAP
@@ -62,7 +65,7 @@ if (-not $IsWindows) { throw 'This tool requires Windows (PowerShell 7+).' }
 $ValidatedContainerId = ''
 if (-not [string]::IsNullOrWhiteSpace($ContainerId)) {
     $parsedGuid = [guid]::Empty
-    if (-not [guid]::TryParse($ContainerId, [ref]$parsedGuid)) {
+    if (-not [guid]::TryParse($ContainerId, [ref]$parsedGuid) -or $parsedGuid -eq [guid]::Empty) {
         throw "Invalid -ContainerId GUID format: '$ContainerId'."
     }
     $ValidatedContainerId = $parsedGuid.ToString()
@@ -85,28 +88,37 @@ function Resolve-PwshExecutable {
     throw 'PowerShell 7 executable (pwsh.exe) not found.'
 }
 
-$ScriptDir   = Split-Path -Parent $PSCommandPath
-$SelfScript  = $PSCommandPath
-$RgbScript   = Join-Path $ScriptDir 'fifine-a6v-rgb.ps1'
-$VbsLauncher = Join-Path $ScriptDir 'launch-watcher-hidden.vbs'
-$LogPath     = Join-Path $ScriptDir 'a6v-rgb-autostart.log'
-$PwshExe     = Resolve-PwshExecutable
-$TaskName    = 'FifineA6vRgbAutoOff'
-$TaskMarker  = 'FIFINE-A6V-RGB-WATCHER-V1'
+function Get-InstallId([string]$ScriptPath) {
+    $canonical = [System.IO.Path]::GetFullPath($ScriptPath).ToLowerInvariant()
+    $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))
+    return [Convert]::ToHexString($hash).Substring(0, 12)
+}
+
+$ScriptDir    = Split-Path -Parent $PSCommandPath
+$SelfScript   = [System.IO.Path]::GetFullPath($PSCommandPath)
+$RgbScript    = Join-Path $ScriptDir 'fifine-a6v-rgb.ps1'
+$VbsLauncher  = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir 'launch-watcher-hidden.vbs'))
+$LogPath      = Join-Path $ScriptDir 'a6v-rgb-autostart.log'
+$PwshExe      = Resolve-PwshExecutable
+$TaskName     = 'FifineA6vRgbAutoOff'
+$TaskPath     = '\'
+$TaskMarker   = 'FIFINE-A6V-RGB-WATCHER-V1'
+$InstallId    = Get-InstallId $SelfScript
+$InstallToken = "$TaskMarker;INSTALL=$InstallId"
 
 if (-not (Test-Path -LiteralPath $RgbScript)) {
     throw "Required controller script not found next to watcher: $RgbScript"
 }
 
 # START_BLOCK_NATIVE_EVENTS
-if (-not ('FifineA6vPublicWatcherV1.NativeEvents' -as [type])) {
+if (-not ('FifineA6vPublicWatcherV2.NativeEvents' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace FifineA6vPublicWatcherV1 {
+namespace FifineA6vPublicWatcherV2 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct CM_NOTIFY_FILTER_INTERFACE {
         public uint cbSize;
@@ -227,13 +239,20 @@ namespace FifineA6vPublicWatcherV1 {
             return 0;
         }
 
+        public uint LastPowerUnregisterStatus { get; private set; }
+        public uint LastCmUnregisterStatus { get; private set; }
+
         public void TriggerSynthetic(string reason) {
             _reasons.Enqueue(reason);
             _signal.Set();
         }
 
         public string WaitNext(int timeoutMs) {
-            if (_reasons.TryDequeue(out string immediate)) return immediate;
+            if (_reasons.TryDequeue(out string immediate)) {
+                // Consume any leftover signal when draining immediately so the next wait genuinely waits.
+                _signal.WaitOne(0);
+                return immediate;
+            }
             if (!_signal.WaitOne(timeoutMs)) return null;
             string last = null;
             while (_reasons.TryDequeue(out string r)) last = r;
@@ -244,11 +263,11 @@ namespace FifineA6vPublicWatcherV1 {
             if (_disposed) return;
             _disposed = true;
             if (_pwrHandle != IntPtr.Zero) {
-                PowerUnregisterSuspendResumeNotification(_pwrHandle);
+                LastPowerUnregisterStatus = PowerUnregisterSuspendResumeNotification(_pwrHandle);
                 _pwrHandle = IntPtr.Zero;
             }
             if (_cmHandle != IntPtr.Zero) {
-                CM_Unregister_Notification(_cmHandle);
+                LastCmUnregisterStatus = CM_Unregister_Notification(_cmHandle);
                 _cmHandle = IntPtr.Zero;
             }
             _signal.Dispose();
@@ -311,16 +330,16 @@ function Invoke-ApplyRgbOff([string]$Reason) {
             if (-not $proc.WaitForExit(30000)) {
                 try { $proc.Kill() } catch {}
                 try { $null = $proc.WaitForExit(2000) } catch {}
-                Write-WatcherLog "STOP ($Reason, delay=${d}ms): fifine-a6v-rgb.ps1 timed out after 30s (outcome uncertain; no automatic retry)."
-                return $false
+                Write-WatcherLog "HALT ($Reason, delay=${d}ms): fifine-a6v-rgb.ps1 timed out after 30s (outcome uncertain; suspending auto-reapply)."
+                return 'Halt'
             }
-            $null = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask), 2000)
+            $streamsDone = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask), 2000)
             $stdout = if ($stdoutTask.IsCompletedSuccessfully) { $stdoutTask.Result } else { '' }
             $stderr = if ($stderrTask.IsCompletedSuccessfully) { $stderrTask.Result } else { '' }
             $code = $proc.ExitCode
         } catch {
-            Write-WatcherLog "STOP ($Reason, delay=${d}ms): unexpected child error (no automatic retry): $($_.Exception.Message)"
-            return $false
+            Write-WatcherLog "HALT ($Reason, delay=${d}ms): unexpected child error (suspending auto-reapply): $($_.Exception.Message)"
+            return 'Halt'
         } finally {
             if ($null -ne $proc) { $proc.Dispose() }
         }
@@ -328,16 +347,48 @@ function Invoke-ApplyRgbOff([string]$Reason) {
         $flat = ((($stdout + ' ' + $stderr) -replace '\x1B\[[0-9;]*[A-Za-z]', '') -replace '\r?\n', ' ').Trim()
         if ($code -eq 0) {
             Write-WatcherLog "OK ($Reason, delay=${d}ms): $flat"
-            return $true
+            return 'Ok'
         }
-        # Stop immediately on deterministic safety/compatibility/uncertainty blocks rather than retrying.
-        if ($flat -match 'Unrecognized initial|HARD BLOCK|ChipID|VersionId|Multiple FIFINE|previous controller exited|Expected exactly 1 present HID MI_02|Device identity changed|RGB result uncertain|A change may have been applied') {
-            Write-WatcherLog "STOP ($Reason): $flat"
-            return $false
+        if (-not $streamsDone) {
+            Write-WatcherLog "HALT ($Reason, delay=${d}ms, exit=$code): incomplete child output (suspending auto-reapply)."
+            return 'Halt'
+        }
+        # Halt auto-reapply on deterministic safety/compatibility/uncertainty blocks rather than retrying or replaying queued bursts.
+        if ($flat -match 'Unrecognized initial|HARD BLOCK|ChipID|VersionId|Multiple FIFINE|Multiple USB root|previous controller exited|Expected exactly 1 present HID MI_02|Device identity changed|RGB result uncertain|A change may have been applied') {
+            Write-WatcherLog "HALT ($Reason): $flat"
+            return 'Halt'
         }
         Write-WatcherLog "RETRY ($Reason, delay=${d}ms, exit=$code): $flat"
     }
-    return $false
+    return 'TransientFailed'
+}
+
+function Test-VbsOwnedByInstall([string]$LauncherPath, [string]$ExpectedInstallToken) {
+    if (-not (Test-Path -LiteralPath $LauncherPath)) { return $true }
+    try {
+        $raw = [System.IO.File]::ReadAllBytes($LauncherPath)
+        if ($raw.Length -lt 2 -or $raw[0] -ne 0xFF -or $raw[1] -ne 0xFE) { return $false }
+        $firstLine = ([System.IO.File]::ReadAllLines($LauncherPath, [System.Text.Encoding]::Unicode) | Select-Object -First 1)
+        return ($firstLine -ceq "' $ExpectedInstallToken")
+    } catch {
+        return $false
+    }
+}
+
+function Test-TaskOwnedByInstall($Task, [string]$ExpectedInstallToken, [string]$ExpectedLauncherPath, [string]$ExpectedTaskPath = '\') {
+    if ($null -eq $Task) { return $false }
+    if ($Task.TaskPath -ne $ExpectedTaskPath) { return $false }
+    if ([string]::IsNullOrEmpty($Task.Description) -or -not $Task.Description.Contains("[$ExpectedInstallToken]", [System.StringComparison]::Ordinal)) {
+        return $false
+    }
+    $actions = @($Task.Actions)
+    if ($actions.Count -ne 1) { return $false }
+    $act = $actions[0]
+    if ([string]::IsNullOrWhiteSpace($act.Execute) -or $act.Execute -notmatch '(?i)(?:^|\\)wscript\.exe$') {
+        return $false
+    }
+    $expectedArgs = "//B //Nologo `"$([System.IO.Path]::GetFullPath($ExpectedLauncherPath))`""
+    return ($act.Arguments -ieq $expectedArgs)
 }
 
 function Write-HiddenVbsLauncher {
@@ -347,6 +398,9 @@ function Write-HiddenVbsLauncher {
             throw "Refusing to create autostart launcher: path contains environment-variable-shaped segment (%NAME%): '$candidatePath'."
         }
     }
+    if (-not (Test-VbsOwnedByInstall -LauncherPath $VbsLauncher -ExpectedInstallToken $InstallToken)) {
+        throw "Refusing to overwrite pre-existing launcher '$VbsLauncher': missing ownership header for this installation ($InstallId)."
+    }
     $escapedPwsh = $PwshExe.Replace('"', '""')
     $escapedSelf = $SelfScript.Replace('"', '""')
     $extraArg = if (-not [string]::IsNullOrEmpty($ValidatedContainerId)) {
@@ -355,6 +409,7 @@ function Write-HiddenVbsLauncher {
         ''
     }
     $vbs = @(
+        "' $InstallToken",
         'Set sh = CreateObject("WScript.Shell")',
         ("sh.Run """"""{0}"""" -NoProfile -NonInteractive -WindowStyle Hidden -File """"{1}"""" -Mode Run{2}"", 0, False" -f $escapedPwsh, $escapedSelf, $extraArg)
     )
@@ -386,66 +441,107 @@ function Get-RunningWatchers {
 # START_BLOCK_DISPATCH
 switch ($Mode) {
     'SelfTest' {
-        $ev = [FifineA6vPublicWatcherV1.NativeEvents]::new()
+        $ev = [FifineA6vPublicWatcherV2.NativeEvents]::new()
         try {
             $ev.TriggerSynthetic('selftest_ping')
             $got = $ev.WaitNext(1000)
             if ($got -ne 'selftest_ping') { throw "Expected selftest_ping, got '$got'" }
-            $none = $ev.WaitNext(50)
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $none = $ev.WaitNext(60)
+            $sw.Stop()
             if ($null -ne $none) { throw "Expected null timeout, got '$none'" }
+            if ($sw.ElapsedMilliseconds -lt 40) { throw "WaitNext returned too early ($($sw.ElapsedMilliseconds)ms); residual signal not drained." }
         } finally {
             $ev.Dispose()
         }
-        'PASS: a6v-rgb-autostart SelfTest (CM_Register_Notification=0, PowerRegisterSuspendResumeNotification=0, synthetic wake & clean unregister; zero hardware writes, zero Scheduled Task mutation).'
+        if ($ev.LastCmUnregisterStatus -ne 0 -or $ev.LastPowerUnregisterStatus -ne 0) {
+            throw "Native unregister returned non-zero (CM=$($ev.LastCmUnregisterStatus), Power=$($ev.LastPowerUnregisterStatus))."
+        }
+
+        # Verify installation-specific task ownership isolation (copy A vs copy B).
+        $idA = Get-InstallId 'C:\Tools\copy-a\a6v-rgb-autostart.ps1'
+        $idB = Get-InstallId 'C:\Tools\copy-b\a6v-rgb-autostart.ps1'
+        if ($idA -eq $idB) { throw 'InstallId collision between distinct folders.' }
+        $tokA = "$TaskMarker;INSTALL=$idA"
+        $tokB = "$TaskMarker;INSTALL=$idB"
+        $vbsA = 'C:\Tools\copy-a\launch-watcher-hidden.vbs'
+        $vbsB = 'C:\Tools\copy-b\launch-watcher-hidden.vbs'
+        $mockTaskA = [pscustomobject]@{
+            TaskPath    = '\'
+            Description = "Watcher [$tokA]"
+            Actions     = @([pscustomobject]@{ Execute = 'C:\Windows\System32\wscript.exe'; Arguments = "//B //Nologo `"$vbsA`"" })
+        }
+        if (-not (Test-TaskOwnedByInstall -Task $mockTaskA -ExpectedInstallToken $tokA -ExpectedLauncherPath $vbsA)) {
+            throw 'Ownership check failed on own mock task.'
+        }
+        if (Test-TaskOwnedByInstall -Task $mockTaskA -ExpectedInstallToken $tokB -ExpectedLauncherPath $vbsB) {
+            throw 'Ownership check falsely accepted another folder''s task.'
+        }
+        if (Test-TaskOwnedByInstall -Task $mockTaskA -ExpectedInstallToken $tokA -ExpectedLauncherPath $vbsB) {
+            throw 'Ownership check falsely accepted mismatched launcher path.'
+        }
+
+        'PASS: a6v-rgb-autostart SelfTest (CM/Power register=0 & unregister=0, synthetic wake & real wait drain, install-ownership isolation; zero hardware writes, zero Scheduled Task mutation).'
         return
     }
 
     'Status' {
-        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
         $procs = @(Get-RunningWatchers)
         [pscustomobject]@{
-            TaskRegistered = ($null -ne $task)
-            TaskState      = if ($task) { $task.State.ToString() } else { 'Absent' }
-            TaskMarkerOk   = ($null -ne $task -and $task.Description -like "*$TaskMarker*")
-            WatcherRunning = ($procs.Count -gt 0)
-            WatcherPids    = ($procs | ForEach-Object ProcessId) -join ','
-            PwshExe        = $PwshExe
-            LogPath        = $LogPath
-            LastLogLine    = if (Test-Path -LiteralPath $LogPath) { (Get-Content -LiteralPath $LogPath -Tail 1) } else { '(none)' }
+            TaskRegistered    = ($null -ne $task)
+            TaskState         = if ($task) { $task.State.ToString() } else { 'Absent' }
+            TaskOwnedByThis   = (Test-TaskOwnedByInstall -Task $task -ExpectedInstallToken $InstallToken -ExpectedLauncherPath $VbsLauncher -ExpectedTaskPath $TaskPath)
+            InstallId         = $InstallId
+            WatcherRunning    = ($procs.Count -gt 0)
+            WatcherPids       = ($procs | ForEach-Object ProcessId) -join ','
+            PwshExe           = $PwshExe
+            LogPath           = $LogPath
+            LastLogLine       = if (Test-Path -LiteralPath $LogPath) { (Get-Content -LiteralPath $LogPath -Tail 1) } else { '(none)' }
         }
         return
     }
 
     'Uninstall' {
-        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        if ($null -ne $task -and $task.Description -notlike "*$TaskMarker*") {
-            throw "Refusing to remove task '$TaskName': missing expected ownership marker '$TaskMarker'."
+        $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($null -ne $task -and -not (Test-TaskOwnedByInstall -Task $task -ExpectedInstallToken $InstallToken -ExpectedLauncherPath $VbsLauncher -ExpectedTaskPath $TaskPath)) {
+            throw "Refusing to remove task '$TaskName': it does not belong to this installation ($InstallId / $VbsLauncher). Uninstall it from its original folder."
         }
         $procs = @(Get-RunningWatchers)
         foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
         $removed = $false
         if ($null -ne $task) {
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+            Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false
             $removed = $true
         }
-        if ($removed -and (Test-Path -LiteralPath $VbsLauncher)) {
+        $vbsRemoved = $false
+        if ((Test-Path -LiteralPath $VbsLauncher) -and (Test-VbsOwnedByInstall -LauncherPath $VbsLauncher -ExpectedInstallToken $InstallToken)) {
             Remove-Item -LiteralPath $VbsLauncher -Force -ErrorAction SilentlyContinue
+            $vbsRemoved = $true
         }
         [pscustomobject]@{
             Mode         = 'Uninstall'
+            InstallId    = $InstallId
             StoppedProcs = $procs.Count
             TaskRemoved  = $removed
+            VbsRemoved   = $vbsRemoved
         }
         return
     }
 
     'Install' {
-        $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        if ($null -ne $existing -and $existing.Description -notlike "*$TaskMarker*") {
-            throw "Refusing to overwrite unrelated task '$TaskName' without ownership marker '$TaskMarker'."
+        $existing = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($null -ne $existing -and -not (Test-TaskOwnedByInstall -Task $existing -ExpectedInstallToken $InstallToken -ExpectedLauncherPath $VbsLauncher -ExpectedTaskPath $TaskPath)) {
+            throw "Refusing to overwrite task '$TaskName': it belongs to another installation or unrelated tool. Uninstall it from its original folder first."
         }
         $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
         if (-not (Test-Path -LiteralPath $wscriptExe)) { throw "wscript.exe not found at $wscriptExe" }
+
+        $hadVbs = Test-Path -LiteralPath $VbsLauncher
+        if ($hadVbs -and -not (Test-VbsOwnedByInstall -LauncherPath $VbsLauncher -ExpectedInstallToken $InstallToken)) {
+            throw "Refusing to overwrite pre-existing unowned launcher '$VbsLauncher'."
+        }
+        $prevVbsBytes = if ($hadVbs) { [System.IO.File]::ReadAllBytes($VbsLauncher) } else { $null }
         Write-HiddenVbsLauncher
 
         $userPrincipal = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -455,12 +551,22 @@ switch ($Mode) {
         $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -StartWhenAvailable -Hidden -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 
-        # Register with -Force so an update failure never leaves the previous owned task deleted.
-        $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
-            -Settings $settings -Force -Description "FIFINE AmpliGame A6V RGB Auto-Off Watcher [$TaskMarker] (Logon + HID arrival + Sleep/Wake; no periodic HID polling)"
+        try {
+            # Register with -Force so an update failure never leaves the previous owned task deleted.
+            $null = Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
+                -Settings $settings -Force -Description "FIFINE AmpliGame A6V RGB Auto-Off Watcher [$InstallToken] (Logon + HID arrival + Sleep/Wake; no periodic HID polling)"
+        } catch {
+            # Roll back launcher file cleanly if task registration failed.
+            if ($hadVbs -and $null -ne $prevVbsBytes) {
+                [System.IO.File]::WriteAllBytes($VbsLauncher, $prevVbsBytes)
+            } elseif (-not $hadVbs -and (Test-Path -LiteralPath $VbsLauncher)) {
+                Remove-Item -LiteralPath $VbsLauncher -Force -ErrorAction SilentlyContinue
+            }
+            throw
+        }
 
         foreach ($p in @(Get-RunningWatchers)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-ScheduledTask -TaskName $TaskName
+        Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
 
         $procs = @()
         $waitSw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -469,10 +575,11 @@ switch ($Mode) {
             if ($procs.Count -ge 1) { break }
             Start-Sleep -Milliseconds 250
         }
-        $verifyTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        $verifyTask = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop
         if ($procs.Count -lt 1) { throw 'Scheduled task started, but watcher process did not appear within 10s.' }
         [pscustomobject]@{
             Mode        = 'Install'
+            InstallId   = $InstallId
             TaskName    = $verifyTask.TaskName
             TaskState   = $verifyTask.State.ToString()
             Trigger     = 'AtLogOn (resident native HID arrival + Sleep/Wake callbacks, no periodic HID polling)'
@@ -492,15 +599,23 @@ switch ($Mode) {
             if (-not $gotLock) { return }
 
             # Subscribe BEFORE initial reconcile so no arrival between startup & subscribe is missed.
-            $ev = [FifineA6vPublicWatcherV1.NativeEvents]::new()
+            $ev = [FifineA6vPublicWatcherV2.NativeEvents]::new()
             try {
-                Write-WatcherLog "STARTED (PID=$PID): native HID arrival + power resume callbacks registered."
-                $null = Invoke-ApplyRgbOff 'startup'
+                Write-WatcherLog "STARTED (PID=$PID, InstallId=$InstallId): native HID arrival + power resume callbacks registered."
+                $outcome = Invoke-ApplyRgbOff 'startup'
+                if ($outcome -eq 'Halt') {
+                    Write-WatcherLog "SUSPENDED (PID=$PID): startup halted on fatal/uncertain result; exiting watcher until manual inspection."
+                    return
+                }
                 while ($true) {
                     $reason = $ev.WaitNext(-1)
                     if ($null -ne $reason) {
                         Start-Sleep -Milliseconds 1200 # debounce burst
-                        $null = Invoke-ApplyRgbOff $reason
+                        $outcome = Invoke-ApplyRgbOff $reason
+                        if ($outcome -eq 'Halt') {
+                            Write-WatcherLog "SUSPENDED (PID=$PID): event '$reason' halted on fatal/uncertain result; exiting watcher until manual inspection."
+                            return
+                        }
                     }
                 }
             } finally {
