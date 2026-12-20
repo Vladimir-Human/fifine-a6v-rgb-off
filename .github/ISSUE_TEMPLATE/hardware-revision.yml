@@ -1,0 +1,68 @@
+name: Hardware Revision / OS Compatibility Report
+description: Report a different FIFINE A6V chipset revision, Silicon VersionId, or Linux/macOS observation.
+title: "[Hardware]: "
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for sharing read-only compatibility data! **Do not** run EEPROM flashers and **do not** paste `ContainerId` GUIDs, full device instance paths, serial numbers, personal paths, or raw logs.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / Hardware Revision
+      options:
+        - Windows — 3S 0x8056 (different VersionId)
+        - Windows — 3S (different ChipID)
+        - Windows — 4-interface MV-Silicon (MI_03)
+        - Windows — Unknown / unsupported error
+        - Linux — read-only enumeration note
+        - macOS — read-only enumeration note
+    validations:
+      required: true
+
+  - type: input
+    id: os_shell
+    attributes:
+      label: OS and PowerShell / Python version
+      description: Example `Windows 11 24H2 / pwsh 7.5.0`
+      placeholder: "Windows 11 / pwsh 7.5.0"
+    validations:
+      required: true
+
+  - type: input
+    id: chip_ver
+    attributes:
+      label: ChipId and VersionId (if reported)
+      description: Enter only the hex values (for example `0x8056 / 0x06`, or `not shown`).
+      placeholder: "0x8056 / 0x06"
+    validations:
+      required: true
+
+  - type: input
+    id: interfaces
+    attributes:
+      label: USB Interface count and HID MI_xx
+      description: Example `3 interfaces (IF0-IF2), MI_02` or `4 interfaces (IF0-IF3), MI_03`. Do not include serial numbers or instance paths.
+      placeholder: "3 interfaces (IF0-IF2), MI_02"
+    validations:
+      required: true
+
+  - type: textarea
+    id: error_category
+    attributes:
+      label: Redacted error category / brief notes
+      description: Summarize the outcome (for example `ChipID mismatch`, `VersionId mismatch`, `Expected 1 MI_02 interface, found 0`). Do **not** paste raw logs, `ContainerId`, or device paths.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission checks
+      options:
+        - label: I omitted `ContainerId`, full device paths, serial numbers, personal paths, and raw logs.
+          required: true
+        - label: I only ran read-only checks (no EEPROM/firmware tools).
+          required: true

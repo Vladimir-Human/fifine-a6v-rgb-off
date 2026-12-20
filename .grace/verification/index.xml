@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<verification>
+  <entry id="V-M-RGB-CTRL" file="fifine-a6v-rgb.ps1">
+    <test id="T-RGB-SELFTEST" command="pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode SelfTest" requirements="R-VOLATILE-ONLY.allowlist, R-SILICON-GUARD.chip-ver"/>
+    <test id="T-RGB-LIVE-STATUS-OFF" command="pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode Status; pwsh -NoProfile -File .\fifine-a6v-rgb.ps1 -Mode Off" requirements="R-VOLATILE-ONLY.live-off, R-IDEMPOTENT-BIND.portable-live"/>
+  </entry>
+
+  <entry id="V-M-AUTOSTART" file="a6v-rgb-autostart.ps1">
+    <test id="T-AUTOSTART-SELFTEST" command="pwsh -NoProfile -File .\a6v-rgb-autostart.ps1 -Mode SelfTest" requirements="R-ZERO-FLASH-AUTOSTART.native-events"/>
+  </entry>
+
+  <gaps>
+    <gap id="G-MULTI-MIC" requirements="R-IDEMPOTENT-BIND.portable-live">Multi-microphone ambiguity error path tested by inspection only (single physical A6V connected).</gap>
+    <gap id="G-SINGLE-UNIT" requirements="R-VOLATILE-ONLY.live-off">Hardware measurements reflect one physical 3S 0x8056 Ver 0x06 unit under Windows 11; other units/revisions are untested.</gap>
+    <gap id="G-PHYS-TAP" requirements="R-VOLATILE-ONLY.live-off">Physical capacitive mute touch was not independently logged (only host-initiated UAC1 hardware mute toggle was tested).</gap>
+    <gap id="G-APPS-AUDIO" requirements="R-VOLATILE-ONLY.live-off">Discord/OBS/exclusive-mode capture, calibrated acoustic sensitivity, and USB bus packet capture were not tested (only two shared-mode WASAPI clients with 0 silent flags).</gap>
+    <gap id="G-AUTOSTART-PHYS" requirements="R-ZERO-FLASH-AUTOSTART.native-events">Physical sleep/hibernate resume, reboot, and USB replug events were not verified on hardware; SelfTest covers native callback registration and synthetic wake only.</gap>
+    <gap id="G-LINUX-HIDAPI" requirements="R-VOLATILE-ONLY.live-off">docs/protocol.md read-only Linux/macOS note is untested on Linux/macOS hardware and explicitly labeled untested.</gap>
+  </gaps>
+</verification>

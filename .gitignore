@@ -1,0 +1,4 @@
+# Generated runtime files
+*.log
+launch-watcher-hidden.vbs
+.tmp/

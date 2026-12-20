@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<requirements>
+  <requirement id="R-VOLATILE-ONLY" status="accepted" source="owner 2026-12-20: public software RGB-off requirement">
+    <says>Disable FIFINE AmpliGame A6V RGB purely via volatile HID register writes without touching EEPROM or audio mute.</says>
+    <invariant id="R-VOLATILE-ONLY.allowlist" owner="M-RGB-CTRL" proof="test">Write allowlist permits only 0x0200 in {0x00, 0x10} and 0x0410 in {0x2D, 0x3D} and blocks every other address/value and read-only Status writes.</invariant>
+    <invariant id="R-VOLATILE-ONLY.live-off" owner="M-RGB-CTRL" proof="log">Applying -Mode Off reaches ForcedOff (0x0200=0x10, 0x0410=0x3D) and re-running -Mode Off is idempotent with 0 host writes.</invariant>
+  </requirement>
+
+  <requirement id="R-SILICON-GUARD" status="accepted" source="agent 2026-12-20: fail-closed public hardware guard">
+    <says>Fail closed before any write if device VID/PID, HIDP_CAPS, ChipID, VersionId, or initial register pair do not match verified 3S 0x8056 Ver 0x06 hardware.</says>
+    <invariant id="R-SILICON-GUARD.chip-ver" owner="M-RGB-CTRL" proof="test">Rejects any ChipID != 0x8056, VersionId != 0x06, HIDP_CAPS != 5/5/0, or unrecognized initial (0x0200, 0x0410) pair with 0 writes.</invariant>
+  </requirement>
+
+  <requirement id="R-IDEMPOTENT-BIND" status="accepted" source="agent 2026-12-20: portable multi-machine ContainerId auto-binding">
+    <says>Bind a single present 3142:A601 ContainerId dynamically (or require explicit -ContainerId when multiple devices exist) with zero hardcoded user/machine identifiers.</says>
+    <invariant id="R-IDEMPOTENT-BIND.portable-live" owner="M-RGB-CTRL" proof="log">Portable -Mode Status dynamically binds the present 3142:A601 MI_02 interface without hardcoded ContainerId and reports ChipId=0x8056, VersionId=0x06, 0 writes.</invariant>
+  </requirement>
+
+  <requirement id="R-ZERO-FLASH-AUTOSTART" status="accepted" source="owner 2026-12-20: optional silent Windows autostart requirement">
+    <says>Provide a per-user zero-polling, zero-flash Windows autostart watcher triggered by logon, USB HID arrival, and sleep/wake.</says>
+    <invariant id="R-ZERO-FLASH-AUTOSTART.native-events" owner="M-AUTOSTART" proof="test">SelfTest registers and cleanly unregisters CM_Register_Notification (HID) and PowerRegisterSuspendResumeNotification and handles synthetic wake without hardware writes or task mutation.</invariant>
+  </requirement>
+</requirements>

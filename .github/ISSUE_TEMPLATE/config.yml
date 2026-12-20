@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 4-interface MV-Silicon A6V (MI_03)
+    url: https://github.com/teab0www/fifine-a6-led-control
+    about: If your A6V has 4 USB interfaces (IF0-IF3 / MI_03 / FU5), use teab0www's MV-Silicon tool instead of this 3S 0x8056 repository.
